@@ -17,7 +17,7 @@ export function StudentSidebar({ active }: SidebarProps) {
   const highlightColor = "#476682";
 
   return (
-    <aside className="sticky top-14 flex h-[calc(100vh-56px)] w-64 flex-col border-r border-slate-200 bg-white px-6 py-8">
+    <aside className="sticky top-16 flex h-[calc(100vh-64px)] w-64 flex-col border-r border-slate-200 bg-white px-6 py-8">
       <div className="space-y-6">
         {items.map((item) => {
           const Icon = item.icon;

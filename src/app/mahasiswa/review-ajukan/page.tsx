@@ -1,12 +1,13 @@
 "use client";
 
 import { CheckCircle, ChevronDown } from "lucide-react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { Navbar } from "@/components/Navbar";
 import { PageHeader } from "@/components/PageHeader";
 import { FormStepper } from "@/components/FormStepper";
-import { applicant } from "@/data/applicant";
 
 const steps = [
   { label: "Info Pengajuan" },
@@ -14,11 +15,6 @@ const steps = [
   { label: "Lampiran" },
   { label: "Review & Ajukan" },
 ];
-
-const surat = {
-  jenis: "AK007 / Surat Keterangan Mahasiswa",
-  keperluan: "Sebagai syarat administrasi untuk pencairan tunjangan orang tua.",
-};
 
 const attachments = [
   {
@@ -31,7 +27,254 @@ const attachments = [
   },
 ];
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
+
+type DraftData = {
+  namaLengkap?: string;
+  nim?: string;
+  email?: string;
+  departemen?: string;
+  programStudi?: string;
+  tempatLahir?: string;
+  tanggalLahir?: string;
+  noHp?: string;
+  alamat?: string;
+  jenisSurat?: string;
+  keperluan?: string;
+};
+
+const formatValue = (value?: string) => (value && value.trim().length > 0 ? value : "-");
+
 export default function ReviewAjukanPage() {
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const [draft, setDraft] = useState<DraftData | null>(null);
+  const [originalLetter, setOriginalLetter] = useState<DraftData | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isRevision = searchParams.get("revision") === "1";
+  const isResubmit = searchParams.get("resubmit") === "1";
+  const letterId = searchParams.get("letterId");
+
+  useEffect(() => {
+    const revision = searchParams.get("revision");
+    const letterParam = searchParams.get("letterId");
+    if (letterParam) {
+      sessionStorage.setItem("revisionLetterId", letterParam);
+      return;
+    }
+    if (!revision) {
+      return;
+    }
+    const stored = sessionStorage.getItem("revisionLetterId");
+    if (!stored) {
+      return;
+    }
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("letterId", stored);
+    router.replace(`${pathname}?${params.toString()}`);
+  }, [pathname, router, searchParams]);
+
+  useEffect(() => {
+    const draftId = searchParams.get("draftId");
+    if (!draftId) {
+      return;
+    }
+
+    const loadDraft = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/drafts/${draftId}`, {
+          credentials: "include",
+        });
+        if (!response.ok) return;
+        const data = (await response.json()) as { data?: DraftData };
+        setDraft(data.data ?? null);
+      } catch (error) {
+        console.warn("Failed to load draft", error);
+      }
+    };
+
+    loadDraft();
+  }, [searchParams]);
+
+  const draftId = searchParams.get("draftId");
+  useEffect(() => {
+    if ((!isRevision && !isResubmit) || !letterId) {
+      return;
+    }
+
+    const loadLetter = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/letters/${letterId}`, {
+          credentials: "include",
+        });
+        if (!response.ok) return;
+        const data = (await response.json()) as { values?: DraftData };
+        setOriginalLetter(data.values ?? null);
+      } catch (error) {
+        console.warn("Failed to load letter", error);
+      }
+    };
+
+    loadLetter();
+  }, [isRevision, isResubmit, letterId]);
+
+  useEffect(() => {
+    if (!isResubmit || letterId) {
+      return;
+    }
+    const stored = sessionStorage.getItem("resubmitOriginalValues");
+    if (!stored) {
+      return;
+    }
+    try {
+      setOriginalLetter(JSON.parse(stored) as DraftData);
+    } catch (error) {
+      console.warn("Failed to parse resubmit values", error);
+    }
+  }, [isResubmit, letterId]);
+
+  const normalize = (value?: string) => (value ?? "").trim();
+  const hasChanges = (() => {
+    if (!isRevision && !isResubmit) return true;
+    if (!draft || !originalLetter) return false;
+    const keys: (keyof DraftData)[] = [
+      "namaLengkap",
+      "nim",
+      "email",
+      "departemen",
+      "programStudi",
+      "tempatLahir",
+      "tanggalLahir",
+      "noHp",
+      "alamat",
+      "jenisSurat",
+      "keperluan",
+    ];
+    return keys.some((key) => normalize(draft[key]) !== normalize(originalLetter[key]));
+  })();
+  const queryParts = [
+    ...(isRevision ? ["revision=1"] : []),
+    ...(isResubmit ? ["resubmit=1"] : []),
+    ...(letterId ? [`letterId=${letterId}`] : []),
+  ];
+  const query = queryParts.length ? `?${queryParts.join("&")}` : "";
+  const backHref = draftId
+    ? `/mahasiswa/lampiran?draftId=${draftId}${query ? `&${query.slice(1)}` : ""}`
+    : `/mahasiswa/lampiran${query}`;
+  const handleSaveDraft = async () => {
+    if (!draftId || isSaving) {
+      return;
+    }
+    setIsSaving(true);
+    try {
+      await fetch(`${API_BASE}/drafts/${draftId}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data: draft ?? {} }),
+      });
+      alert("Draft tersimpan.");
+      router.push("/mahasiswa/draft-surat");
+    } catch (error) {
+      console.warn("Gagal menyimpan draft", error);
+      alert("Gagal menyimpan draft.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSubmitLetter = async () => {
+    if (!draftId || isSubmitting) {
+      return;
+    }
+    if ((isRevision || isResubmit) && !hasChanges) {
+      alert(isRevision ? "Ubah data terlebih dahulu sebelum mengajukan revisi." : "Ubah data terlebih dahulu sebelum mengajukan ulang.");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      if (isRevision && letterId) {
+        const mergedValues = {
+          ...(originalLetter ?? {}),
+          ...(draft ?? {}),
+        };
+        const response = await fetch(`${API_BASE}/letters/${letterId}/history?scope=all`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: "PENDING",
+            note: "Proses Revisi",
+            values: mergedValues,
+          }),
+        });
+        if (!response.ok) {
+          alert("Gagal mengajukan revisi.");
+          return;
+        }
+        await fetch(`${API_BASE}/drafts/${draftId}`, {
+          method: "DELETE",
+          credentials: "include",
+        });
+        router.push("/mahasiswa/surat-saya");
+        return;
+      }
+
+      if (isResubmit) {
+        const resubmitId = letterId ?? sessionStorage.getItem("resubmitLetterId");
+        if (!resubmitId) {
+          alert("Gagal mengajukan ulang surat.");
+          return;
+        }
+        const mergedValues = {
+          ...(originalLetter ?? {}),
+          ...(draft ?? {}),
+        };
+        const response = await fetch(`${API_BASE}/letters/${resubmitId}/history?scope=all`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: "PENDING",
+            note: "Diajukan ulang",
+            values: mergedValues,
+          }),
+        });
+        if (!response.ok) {
+          alert("Gagal mengajukan ulang surat.");
+          return;
+        }
+        await fetch(`${API_BASE}/drafts/${draftId}`, {
+          method: "DELETE",
+          credentials: "include",
+        });
+        sessionStorage.removeItem("resubmitOriginalValues");
+        sessionStorage.removeItem("resubmitLetterId");
+        router.push(`/mahasiswa/surat-saya/detail?letterId=${resubmitId}`);
+        return;
+      }
+
+      const response = await fetch(`${API_BASE}/letters`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ draftId }),
+      });
+      if (!response.ok) {
+        alert("Gagal mengajukan surat.");
+        return;
+      }
+      router.push("/mahasiswa/surat-saya");
+    } catch (error) {
+      console.warn("Gagal mengajukan surat", error);
+      alert(isRevision ? "Gagal mengajukan revisi." : "Gagal mengajukan surat.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F3F3F3]">
       <Navbar />
@@ -50,17 +293,17 @@ export default function ReviewAjukanPage() {
 
         <Card title="Identitas Pengaju">
           <SimpleGrid>
-            <GridRow label="Nama Lengkap" value={applicant.fullName} />
-            <GridRow label="NIM/NIP" value={applicant.nim} />
-            <GridRow label="Email" value={applicant.email} />
-            <GridRow label="Departemen" value={applicant.department} />
-            <GridRow label="Program Studi" value={applicant.studyProgram} />
-            <GridRow label="Tempat Lahir" value={applicant.birthPlace} />
-            <GridRow label="Tanggal Lahir" value="03/18/2006" />
-            <GridRow label="No HP" value="0819214214214212" />
+            <GridRow label="Nama Lengkap" value={formatValue(draft?.namaLengkap)} />
+            <GridRow label="NIM/NIP" value={formatValue(draft?.nim)} />
+            <GridRow label="Email" value={formatValue(draft?.email)} />
+            <GridRow label="Departemen" value={formatValue(draft?.departemen)} />
+            <GridRow label="Program Studi" value={formatValue(draft?.programStudi)} />
+            <GridRow label="Tempat Lahir" value={formatValue(draft?.tempatLahir)} />
+            <GridRow label="Tanggal Lahir" value={formatValue(draft?.tanggalLahir)} />
+            <GridRow label="No HP" value={formatValue(draft?.noHp)} />
             <GridRow
               label="Alamat"
-              value="Jl. Prof. Soedarto, Tembalang, Kec. Tembalang, Kota Semarang, Jawa Tengah 50275"
+              value={formatValue(draft?.alamat)}
               full
             />
           </SimpleGrid>
@@ -68,8 +311,8 @@ export default function ReviewAjukanPage() {
 
         <Card title="Detail Surat Pengajuan">
           <SimpleGrid>
-            <GridRow label="Jenis Surat" value={surat.jenis} full />
-            <GridRow label="Keperluan" value={surat.keperluan} full />
+            <GridRow label="Jenis Surat" value={formatValue(draft?.jenisSurat)} full />
+            <GridRow label="Keperluan" value={formatValue(draft?.keperluan)} full />
           </SimpleGrid>
         </Card>
 
@@ -105,7 +348,7 @@ export default function ReviewAjukanPage() {
         <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-1 gap-3">
             <Link
-              href="/mahasiswa/lampiran"
+              href={backHref}
               className="rounded-full border border-gray-300 px-5 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-100"
             >
               Kembali
@@ -120,15 +363,19 @@ export default function ReviewAjukanPage() {
           <div className="flex items-center gap-3">
             <button
               type="button"
+              disabled={!draftId || isSaving}
               className="rounded-full border border-[#0A77C8] px-5 py-2 text-sm font-semibold text-[#0A77C8] transition hover:bg-[#0A77C8]/10"
+              onClick={handleSaveDraft}
             >
               Simpan Draft
             </button>
             <button
               type="button"
-              className="rounded-full bg-[#0A77C8] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#085ea0]"
+              onClick={handleSubmitLetter}
+              disabled={!draftId || isSubmitting || ((isRevision || isResubmit) && !hasChanges)}
+              className="rounded-full bg-[#0A77C8] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#085ea0] disabled:cursor-not-allowed disabled:bg-slate-300"
             >
-              Ajukan Surat
+              {isRevision ? "Ajukan Revisi" : "Ajukan Surat"}
             </button>
           </div>
         </div>

@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useRef, ChangeEvent } from "react";
+import { useEffect, useState, useRef, ChangeEvent } from "react";
 import { ChevronDown, Eye, FileText, Trash2, UploadCloud } from "lucide-react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 // UI Components - You need to import these from your actual paths
 import { Navbar } from "@/components/Navbar";
@@ -54,10 +55,48 @@ const initialMainAttachments: Attachment[] = [
 ];
 
 export default function LampiranPage() {
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const draftId = searchParams.get("draftId");
+  const isResubmit = searchParams.get("resubmit") === "1";
+  const revision = searchParams.get("revision") === "1";
+  const letterId = searchParams.get("letterId");
+  const queryParts = [
+    ...(revision ? ["revision=1"] : []),
+    ...(isResubmit ? ["resubmit=1"] : []),
+    ...(letterId ? [`letterId=${letterId}`] : []),
+  ];
+  const query = queryParts.length ? `?${queryParts.join("&")}` : "";
+  const backHref = draftId
+    ? `/mahasiswa/detail-pengajuan?draftId=${draftId}${query ? `&${query.slice(1)}` : ""}`
+    : `/mahasiswa/detail-pengajuan${query}`;
+  const nextHref = draftId
+    ? `/mahasiswa/review-ajukan?draftId=${draftId}${query ? `&${query.slice(1)}` : ""}`
+    : `/mahasiswa/review-ajukan${query}`;
   const [mainAttachments, setMainAttachments] = useState<Attachment[]>(initialMainAttachments);
   const [additionalAttachments, setAdditionalAttachments] = useState<Attachment[]>([]);
   const [dragOverMain, setDragOverMain] = useState(false);
   const [dragOverAdditional, setDragOverAdditional] = useState(false);
+
+  useEffect(() => {
+    const revisionParam = searchParams.get("revision");
+    const letterParam = searchParams.get("letterId");
+    if (letterParam) {
+      sessionStorage.setItem("revisionLetterId", letterParam);
+      return;
+    }
+    if (!revisionParam) {
+      return;
+    }
+    const stored = sessionStorage.getItem("revisionLetterId");
+    if (!stored) {
+      return;
+    }
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("letterId", stored);
+    router.replace(`${pathname}?${params.toString()}`);
+  }, [pathname, router, searchParams]);
 
   const formatFileSize = (bytes: number): string => {
     if (bytes < 1024) return bytes + ' B';
@@ -207,7 +246,7 @@ export default function LampiranPage() {
 
         <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <Link
-            href="/mahasiswa/detail-pengajuan"
+            href={backHref}
             className="rounded-full border border-gray-300 px-5 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-100"
           >
             Kembali
@@ -224,7 +263,7 @@ export default function LampiranPage() {
               Simpan Draft
             </button>
             <Link
-              href="/mahasiswa/review-ajukan"
+              href={nextHref}
               className="rounded-full bg-[#0A77C8] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#085ea0]"
               onClick={(e) => {
                 if (mainAttachments.length === 0) {

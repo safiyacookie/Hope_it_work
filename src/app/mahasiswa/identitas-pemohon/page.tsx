@@ -7,6 +7,7 @@ import { format } from "date-fns";
 import { CalendarIcon } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { FormStepper } from "@/components/FormStepper";
 import { Navbar } from "@/components/Navbar";
@@ -68,7 +69,14 @@ const formSchema = z.object({
   alamat: z.string().min(1, { message: "Alamat harus diisi." }),
 });
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
+
 export default function IdentitasPemohonPage() {
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const isResubmit = searchParams.get("resubmit") === "1";
+  const isSavingRef = React.useRef(false);
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     mode: "onChange",
@@ -89,6 +97,195 @@ export default function IdentitasPemohonPage() {
   function onSubmit(values: z.infer<typeof formSchema>) {
     console.log(values);
   }
+
+  React.useEffect(() => {
+    const revision = searchParams.get("revision");
+    const letterId = searchParams.get("letterId");
+    if (letterId) {
+      sessionStorage.setItem("revisionLetterId", letterId);
+      return;
+    }
+    if (!revision) {
+      return;
+    }
+    const stored = sessionStorage.getItem("revisionLetterId");
+    if (!stored) {
+      return;
+    }
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("letterId", stored);
+    router.replace(`${pathname}?${params.toString()}`);
+  }, [pathname, router, searchParams]);
+
+  React.useEffect(() => {
+    const resubmit = searchParams.get("resubmit");
+    const letterId = searchParams.get("letterId");
+    if (letterId) {
+      sessionStorage.setItem("resubmitLetterId", letterId);
+      return;
+    }
+    if (!resubmit) {
+      return;
+    }
+    const stored = sessionStorage.getItem("resubmitLetterId");
+    if (!stored) {
+      return;
+    }
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("letterId", stored);
+    router.replace(`${pathname}?${params.toString()}`);
+  }, [pathname, router, searchParams]);
+
+  React.useEffect(() => {
+    const draftId = searchParams.get("draftId");
+    const letterId = searchParams.get("letterId");
+    if (!draftId) {
+      if (!letterId) {
+        return;
+      }
+
+      const loadLetter = async () => {
+        try {
+          const response = await fetch(`${API_BASE}/letters/${letterId}`, {
+            credentials: "include",
+          });
+          if (!response.ok) {
+            return;
+          }
+          const letter = (await response.json()) as {
+            values?: Omit<z.infer<typeof formSchema>, "tanggalLahir"> & {
+              tanggalLahir?: string;
+            };
+          };
+          if (isResubmit) {
+            sessionStorage.setItem("resubmitOriginalValues", JSON.stringify(letter.values ?? {}));
+            sessionStorage.setItem("resubmitLetterId", letterId);
+          }
+          const parsedTanggal = letter.values?.tanggalLahir
+            ? new Date(letter.values.tanggalLahir)
+            : form.getValues("tanggalLahir");
+          form.reset({
+            ...letter.values,
+            tanggalLahir: parsedTanggal,
+          });
+        } catch (error) {
+          console.warn("Failed to load letter data", error);
+        }
+      };
+
+      loadLetter();
+      return;
+    }
+
+    const loadDraft = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/drafts/${draftId}`, {
+          credentials: "include",
+        });
+        if (!response.ok) {
+          return;
+        }
+        const draft = (await response.json()) as {
+          data: Omit<z.infer<typeof formSchema>, "tanggalLahir"> & {
+            tanggalLahir?: string;
+          };
+        };
+        const parsedTanggal = draft.data.tanggalLahir
+          ? new Date(draft.data.tanggalLahir)
+          : form.getValues("tanggalLahir");
+        form.reset({
+          ...draft.data,
+          tanggalLahir: parsedTanggal,
+        });
+      } catch (error) {
+        console.warn("Failed to load draft data", error);
+      }
+    };
+
+    loadDraft();
+  }, [form, searchParams]);
+
+  const handleSaveDraft = async (): Promise<string | null> => {
+    if (isSavingRef.current) {
+      return searchParams.get("draftId");
+    }
+    isSavingRef.current = true;
+    const draftId = searchParams.get("draftId");
+    const values = form.getValues();
+    const payload = {
+      title: "Surat Keterangan Mahasiswa",
+      data: {
+        ...values,
+        tanggalLahir: values.tanggalLahir ? values.tanggalLahir.toISOString().slice(0, 10) : "",
+      },
+    };
+
+    const url = draftId ? `${API_BASE}/drafts/${draftId}` : `${API_BASE}/drafts`;
+    const method = draftId ? "PATCH" : "POST";
+
+    try {
+      const response = await fetch(url, {
+        method,
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        console.warn("Gagal menyimpan draft");
+        return null;
+      }
+
+      if (!draftId) {
+        const created = (await response.json()) as { id?: string };
+        if (created?.id) {
+          const revision = searchParams.get("revision") ? "&revision=1" : "";
+          const resubmit = isResubmit ? "&resubmit=1" : "";
+          const letterId = searchParams.get("letterId");
+          const letterQuery = letterId ? `&letterId=${letterId}` : "";
+          router.replace(`/mahasiswa/identitas-pemohon?draftId=${created.id}${revision}${resubmit}${letterQuery}`);
+          return created.id;
+        }
+      }
+
+      return draftId;
+    } finally {
+      isSavingRef.current = false;
+    }
+  };
+
+  const draftId = searchParams.get("draftId");
+
+  const handleNext = async () => {
+    const isValid = await form.trigger();
+    if (!isValid) {
+      return;
+    }
+
+    const savedId = await handleSaveDraft();
+    if (!savedId) {
+      alert("Gagal menyimpan draft. Pastikan sudah login dan API bisa diakses.");
+      return;
+    }
+    const revision = searchParams.get("revision") ? "&revision=1" : "";
+    const resubmit = isResubmit ? "&resubmit=1" : "";
+    const letterId = searchParams.get("letterId");
+    const letterQuery = letterId ? `&letterId=${letterId}` : "";
+    router.push(`/mahasiswa/detail-pengajuan?draftId=${savedId}${revision}${resubmit}${letterQuery}`);
+  };
+
+  const watchedValues = form.watch();
+  React.useEffect(() => {
+    if (!form.formState.isDirty) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void handleSaveDraft();
+    }, 800);
+
+    return () => clearTimeout(timer);
+  }, [form.formState.isDirty, handleSaveDraft, watchedValues]);
 
   return (
     <div className="min-h-screen bg-[#F3F3F3]">
@@ -266,6 +463,9 @@ export default function IdentitasPemohonPage() {
                               disabled={(date) =>
                                 date > new Date() || date < new Date("1900-01-01")
                               }
+                              captionLayout="dropdown"
+                              fromYear={1900}
+                              toYear={new Date().getFullYear()}
                               initialFocus
                             />
                           </PopoverContent>
@@ -316,12 +516,12 @@ export default function IdentitasPemohonPage() {
             <Button
               variant="outline"
               className="border-[#0078C9] text-[#0078C9] hover:bg-[#0078C9]/5"
+              onClick={handleSaveDraft}
             >
               Simpan Draft
             </Button>
             <Button
-              type="submit"
-              onClick={form.handleSubmit(onSubmit)}
+              type="button"
               disabled={!form.formState.isValid}
               className={cn(
                 "transition-colors",
@@ -329,8 +529,9 @@ export default function IdentitasPemohonPage() {
                   ? "bg-[#0078C9] text-white hover:bg-[#0078C9]/90"
                   : "cursor-not-allowed bg-slate-300 text-slate-500 hover:bg-slate-400"
               )}
+              onClick={handleNext}
             >
-              <Link href="/mahasiswa/detail-pengajuan">Lanjut</Link>
+              Lanjut
             </Button>
           </div>
         </div>

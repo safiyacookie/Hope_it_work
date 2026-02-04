@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { Navbar } from "@/components/Navbar";
 import { PageHeader } from "@/components/PageHeader";
@@ -26,7 +27,14 @@ const formSchema = z.object({
   keperluan: z.string().min(1, { message: "Keperluan harus diisi." }),
 });
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
+
 export default function DetailPengajuanPage() {
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const isResubmit = searchParams.get("resubmit") === "1";
+  const isSavingRef = React.useRef(false);
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     mode: "onChange",
@@ -39,6 +47,125 @@ export default function DetailPengajuanPage() {
   const onSubmit = (values: z.infer<typeof formSchema>) => {
     console.log(values);
   };
+
+  React.useEffect(() => {
+    const revision = searchParams.get("revision");
+    const letterId = searchParams.get("letterId");
+    if (letterId) {
+      sessionStorage.setItem("revisionLetterId", letterId);
+      return;
+    }
+    if (!revision) {
+      return;
+    }
+    const stored = sessionStorage.getItem("revisionLetterId");
+    if (!stored) {
+      return;
+    }
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("letterId", stored);
+    router.replace(`${pathname}?${params.toString()}`);
+  }, [pathname, router, searchParams]);
+
+  React.useEffect(() => {
+    const draftId = searchParams.get("draftId");
+    if (!draftId) return;
+
+    const loadDraft = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/drafts/${draftId}`, {
+          credentials: "include",
+        });
+        if (!response.ok) return;
+        const draft = (await response.json()) as { data?: { keperluan?: string } };
+        if (draft?.data?.keperluan) {
+          form.reset({
+            ...form.getValues(),
+            keperluan: draft.data.keperluan,
+          });
+        }
+      } catch (error) {
+        console.warn("Failed to load draft detail", error);
+      }
+    };
+
+    loadDraft();
+  }, [form, searchParams]);
+
+  const handleSaveDraft = async () => {
+    if (isSavingRef.current) {
+      return;
+    }
+    const draftId = searchParams.get("draftId");
+    if (!draftId) {
+      return;
+    }
+    const values = form.getValues();
+    isSavingRef.current = true;
+    try {
+      await fetch(`${API_BASE}/drafts/${draftId}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          data: {
+            jenisSurat: values.jenisSurat,
+            keperluan: values.keperluan,
+          },
+        }),
+      });
+    } finally {
+      isSavingRef.current = false;
+    }
+  };
+
+  const handleNext = async () => {
+    await handleSaveDraft();
+    const draftId = searchParams.get("draftId");
+    const revision = searchParams.get("revision") === "1";
+    const resubmit = isResubmit;
+    const letterId = searchParams.get("letterId");
+    const queryParts = [
+      ...(revision ? ["revision=1"] : []),
+      ...(resubmit ? ["resubmit=1"] : []),
+      ...(letterId ? [`letterId=${letterId}`] : []),
+    ];
+    const query = queryParts.length ? `?${queryParts.join("&")}` : "";
+    router.push(
+      draftId
+        ? `/mahasiswa/lampiran?draftId=${draftId}${query ? `&${query.slice(1)}` : ""}`
+        : `/mahasiswa/lampiran${query}`,
+    );
+  };
+
+  const watchedValues = form.watch();
+  React.useEffect(() => {
+    if (!form.formState.isDirty) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void handleSaveDraft();
+    }, 800);
+
+    return () => clearTimeout(timer);
+  }, [form.formState.isDirty, handleSaveDraft, watchedValues]);
+
+  const backHref = (() => {
+    const draftId = searchParams.get("draftId");
+    const revision = searchParams.get("revision") === "1";
+    const resubmit = isResubmit;
+    const letterId = searchParams.get("letterId");
+    const queryParts = [
+      ...(revision ? ["revision=1"] : []),
+      ...(resubmit ? ["resubmit=1"] : []),
+      ...(letterId ? [`letterId=${letterId}`] : []),
+    ];
+    const query = queryParts.length ? `?${queryParts.join("&")}` : "";
+    return draftId
+      ? `/mahasiswa/identitas-pemohon?draftId=${draftId}${query ? `&${query.slice(1)}` : ""}`
+      : `/mahasiswa/identitas-pemohon${query}`;
+  })();
 
   return (
     <div className="min-h-screen bg-[#F3F3F3]">
@@ -107,13 +234,14 @@ export default function DetailPengajuanPage() {
 
         <div className="mt-8 flex justify-between">
           <Button variant="outline" asChild>
-            <Link href="/mahasiswa/identitas-pemohon">Kembali</Link>
+            <Link href={backHref}>Kembali</Link>
           </Button>
 
           <div className="flex gap-4">
             <Button
               variant="outline"
               className="border-[#0078C9] text-[#0078C9] hover:bg-[#0078C9]/5"
+              onClick={handleSaveDraft}
             >
               Simpan Draft
             </Button>
@@ -126,12 +254,12 @@ export default function DetailPengajuanPage() {
                   ? "bg-[#0078C9] text-white hover:bg-[#0078C9]/90"
               : "cursor-not-allowed bg-slate-300 text-slate-500"
             }
-            asChild
-          >
-            <Link href="/mahasiswa/lampiran">Lanjut</Link>
-          </Button>
+              onClick={handleNext}
+            >
+              Lanjut
+            </Button>
+          </div>
         </div>
-      </div>
       </main>
     </div>
   );

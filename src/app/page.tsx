@@ -12,18 +12,66 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
 
   const domainMap: Record<string, string> = {
-    "mahasiswa.com": "/mahasiswa/identitas-pemohon",
+    "mahasiswa.com": "/mahasiswa/landing-page",
     "spvak.com": "/supervisorAkademik",
     "mantu.com": "/manajerTU",
     "upa.com": "/UPA",
   };
 
-  const onSubmit = (e: React.FormEvent) => {
+  const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
+
+    const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/auth/sign-in/email`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password,
+      }),
+    });
+
+    if (!response.ok) {
+      setError("Login gagal. Periksa email dan password.");
+      return;
+    }
+
+    const profileResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/profile`, {
+      credentials: "include",
+    });
+
+    if (!profileResponse.ok) {
+      const domain = (email.split("@")[1] || "").toLowerCase();
+      const dest = domainMap[domain] || "/mahasiswa/landing-page";
+      router.push(dest);
+      return;
+    }
+
+    const profile = (await profileResponse.json()) as {
+      userRole?: { role?: { name?: string } }[] | null;
+    };
+
+    const roleName =
+      profile?.userRole?.map((entry) => entry.role?.name?.toLowerCase()).find(Boolean) ?? "";
+    if (roleName.includes("supervisor")) {
+      router.push("/supervisor/dashboard");
+      return;
+    }
+    if (roleName.includes("manajer")) {
+      router.push("/manajerTU");
+      return;
+    }
+    if (roleName.includes("upa")) {
+      router.push("/UPA");
+      return;
+    }
+
     const domain = (email.split("@")[1] || "").toLowerCase();
-    const dest = domainMap[domain] || "/mahasiswa/identitas-pemohon";
+    const dest = domainMap[domain] || "/mahasiswa/landing-page";
     router.push(dest);
   };
 
@@ -99,11 +147,16 @@ export default function LoginPage() {
                 <Button type="submit" className="w-full bg-[#0F304A] text-white hover:bg-[#0F304A]/90">
                   Login
                 </Button>
+                {error ? (
+                  <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    {error}
+                  </div>
+                ) : null}
 
-                <div className="flex items-center gap-2">
-                  <Separator />
-                  <span className="text-xs text-slate-500">or</span>
-                  <Separator />
+                <div className="flex items-center gap-3 text-xs text-slate-500">
+                  <span className="h-px flex-1 bg-slate-200" />
+                  <span>or</span>
+                  <span className="h-px flex-1 bg-slate-200" />
                 </div>
 
                 <Button
