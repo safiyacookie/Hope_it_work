@@ -1,18 +1,25 @@
+<<<<<<< HEAD
 import { LucideIcon } from "lucide-react";
 
+=======
+>>>>>>> fb9ea7590093811c2202f03867ab476793c7afea
 interface StatCardProps {
   title: string;
   value: string | number;
   description: string;
+<<<<<<< HEAD
   icon?: React.ReactNode;
   trend?: string;
   color?: "blue" | "green" | "orange" | "red";
+=======
+>>>>>>> fb9ea7590093811c2202f03867ab476793c7afea
 }
 
 export default function StatCard({
   title,
   value,
   description,
+<<<<<<< HEAD
   icon,
   trend,
   color = "blue",
@@ -55,3 +62,20 @@ export default function StatCard({
     </div>
   );
 }
+=======
+}: StatCardProps) {
+  return (
+    <div className="bg-white rounded-lg p-5 shadow-sm">
+      <p className="text-sm text-gray-500 mb-1">{title}</p>
+
+      <h2 className="text-2xl font-semibold">
+        {typeof value === "number"
+          ? value.toLocaleString("id-ID")
+          : value}
+      </h2>
+
+      <p className="text-xs text-gray-400 mt-1">{description}</p>
+    </div>
+  );
+}
+>>>>>>> fb9ea7590093811c2202f03867ab476793c7afea

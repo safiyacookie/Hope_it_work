@@ -97,14 +97,9 @@ export default function PenandatangananSuratPage() {
               ) : (
                 <div className="text-center">
                   <Upload className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-                  <p className="text-sm text-gray-600 mb-2">
-                      Belum ada tanda tangan
-                  </p>
-                  <p className="text-xs text-gray-500">
-                      Upload tanda tangan digital
-                  </p>
+                  <p className="text-sm text-gray-600 mb-2">Belum ada tanda tangan</p>
+                  <p className="text-xs text-gray-500">Upload tanda tangan digital</p>
                 </div>
-
               )}
             </div>
             <div className="space-y-3">
